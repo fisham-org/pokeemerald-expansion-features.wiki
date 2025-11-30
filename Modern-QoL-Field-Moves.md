@@ -182,7 +182,7 @@ Defines constants for the eight new field move tools.
 ## Technical Details
 
 ### Built upon `field_move.c` updates
-The field move refactor vastly simplified how developers can interact with field moves in pokeemerald-expansion, while distancing the codebase from less recent feature branches. This feature branch can enable or disable field moves (HMs and other field moves e.g. Dig, Secret Power) in a vastly simplified approach:
+The field move refactor simplifies how developers can interact with field moves in pokeemerald-expansion. This feature branch can enable or disable field moves (HMs and other field moves e.g. Dig, Secret Power) in a striaghtforward approach:
 ```c
 static bool32 IsFieldMoveUnlocked_Cut(void)
 {
