@@ -1,4 +1,3 @@
-# Battle Mode Toggle
 This guide documents the Battle Mode setting added to the options menu, allowing players to customize whether trainer battles are singles (1v1), doubles (2v2), or mixed (original).
 
 Credits: [fisham33](https://github.com/fisham33)
