@@ -1,4 +1,3 @@
-# Intelligent Level Scaling System
 This guide documents the complete intelligent level scaling system for pokeemerald-expansion, enabling dynamic trainer and wild Pokémon level adjustment for non-linear gameplay.
 
 Credits: [fisham33](https://github.com/fisham33)
