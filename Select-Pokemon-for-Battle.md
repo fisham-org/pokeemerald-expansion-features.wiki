@@ -1,4 +1,3 @@
-# Select Mons for Battle
 This guide documents the party selection system that allows players to choose a specific number of Pokémon from their party before starting a trainer battle.
 
 Credits: [fisham33](https://github.com/fisham33)
