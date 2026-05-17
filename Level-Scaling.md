@@ -1,65 +1,35 @@
+# Intelligent Level Scaling System
 This guide documents the complete intelligent level scaling system for pokeemerald-expansion, enabling dynamic trainer and wild Pokémon level adjustment for non-linear gameplay.
 
-Credits: [fisham33](https://github.com/fisham33)
+**Credits:** fisham33
 
----
-## Installation
-Either pull this branch directly:
-```
-  git pull https://github.com/fisham-org/pokeemerald-expansion-features.git refs/heads/feature/level-scaling
-```
+**Note:** on May 17 I committed a couple major enhancement made to this branch & while I've tested it quite a lot, there are a lot of edge cases that in theory should work, but I have not had the time to stress test (specifically re. BST-based filtering).
 
-Or add this repo as a remote, pull the branch, then (optionally) delete the remote:
-```
-  git remote add fisham-org https://github.com/fisham-org/pokeemerald-expansion-features
-  git pull fisham-org feature/level-scaling
-```
+The initial version of this branch had minimal AI use, but for the version pushed on May 17, I used Claude to solve some of the trickier sorting/filtering logic I was struggling with.
 
 ---
 
 ## Overview
 
-A flexible, opt-out level scaling system that automatically adjusts trainer and wild Pokémon levels based on player progression while managing evolution stages to prevent illegal Pokémon appearances.
-
-**Note: when scaled down, evolved Pokemon are de-evolved (e.g. level 10 Charizard is scaled to Charmander). By design, this doesn't work in reverse (e.g. a level 50 Charmander isn't evolved to Charizard). It's best to design trainers with their fully-evolved team in mind and let the system de-evolve them as required.**
-
-### Examples:
-
-https://github.com/user-attachments/assets/83a1ce27-80e8-4b45-a86f-a5e4fe88081f
-
-Test case: Trainer's team scales to the current level cap (in this case, 8 badges/level 100)
-
-https://github.com/user-attachments/assets/6167944e-8509-4189-b1f2-4c8dba4e46d6
-
-Test case: Trainer's team scales to the average level Pokemon in the player's party excluding fainted pokemon, +3 (in this case, the average level of the player's party is 35, +3 = 38)
-
-https://github.com/user-attachments/assets/7bfe868e-c9d8-47b2-ad54-b1c82dfca03b
-
-Test case: Trainer's team scales to the highest level Pokemon in the player's party, then reduced by a random number between 0-2 (in this case, scale to 60, then randomly subtract 0, 1, or 2 levels = 58 to 60)
-
-https://github.com/user-attachments/assets/88e11b8a-1c40-4c11-a973-80786c36ec42
-
-Test case: Trainer's team scales to the lowest level Pokemon in the player's party, +5 (in this case, level 10 + 5 = 15)
-
-https://github.com/user-attachments/assets/1c076838-08cd-4ace-9c16-3f2a430e39e8
-
-Test case: Default Victory Road encounters/trainers with low level team - Lairon de-evolved to Aron; Cooltrainer Albert sends out Magnemite instead of Magneton.
-
-https://github.com/user-attachments/assets/44f0ad44-19b6-4558-a716-29826319af30
-
-Test case: Default Victory Road encounters/trainers with high level team (level 100 Bulbasaur) - high level Golbat; Cooltrainer Albert with level 100 team.
+A flexible, opt-out level scaling system that automatically adjusts trainer and wild Pokémon levels, held items, moves, and party sizes, based on player progression while managing evolution stages to prevent illegal Pokémon appearances.
 
 ---
 
 ### Features
-- **5 scaling modes**: None, Level Cap, Party Average, Party Highest/Lowest
+- **6 scaling modes**: None, Level Cap, Party Average, Party Highest/Lowest, Party+PC Highest
 - **Trainer opt-out system**: All trainers scaled by default, override specific trainers
 - **Wild Pokémon scaling**: Independent configuration with same flexibility as trainers
 - **Level augmentation**: Add/subtract levels from calculated base (±127 range)
-- **Random variation**: Randomize levels within range for encounter variety
+- **% level variation**: Randomize levels within a configured percentage (auto-scales with level)
 - **Min/Max clamping**: Enforce level boundaries per trainer or globally
 - **Evolution management**: Auto-devolve Pokémon when level too low for evolution
 - **Evolution overrides**: 70+ manual overrides for trade/stone/special evolutions
+- **EV scaling (opt-in)**: Scale defined EVs proportionally to scaled level (10/level, cap 510)
+- **Moveset filter (opt-in)**: Drop trainer moves that aren't legal for the scaled species/level; refill from learnset
+- **Move progression tiers**: Tier-bucket gate (Default / Mid / Late / Endgame) for non-natural moves
+- **Item progression tiers**: Tier-bucket gate (Default / Mid / Late / Endgame) strips over-tier held items at low scaled levels (opt-in `.scaleItems`)
+- **Party-size scaling**: Caps how many mons a trainer fields based on player party size or a player avg-level threshold table (per-trainer `.partySizeMode`, global `B_TRAINER_PARTY_SIZE_MODE`)
+- **Party-size drop order**: When the cap reduces a team, choose which mons are dropped — keep highest/lowest BST (evaluated on the *final* post-devolution species), random, or declaration order (per-trainer `.partySizeSort`, global `B_TRAINER_PARTY_SIZE_SORT`)
 - **Performance optimized**: Party level calculations cached per battle
 - **Exclude fainted**: Option to exclude fainted Pokémon from party calculations
 - **Zero save data**: No save block modifications required
@@ -79,25 +49,89 @@ Master toggles:
 
 Trainer defaults (apply to all trainers unless overridden):
 ```c
-#define B_TRAINER_SCALING_DEFAULT_MODE      LEVEL_SCALING_TO_LEVEL_CAP
-#define B_TRAINER_SCALING_LEVEL_AUGMENT     0    // ±127 levels
-#define B_TRAINER_SCALING_LEVEL_VARIATION   0    // Random 0-255 reduction
-#define B_TRAINER_SCALING_MIN_LEVEL         0    // 0 = no minimum
-#define B_TRAINER_SCALING_MAX_LEVEL         0    // 0 = no maximum
-#define B_TRAINER_SCALING_MANAGE_EVOLUTIONS TRUE
-#define B_TRAINER_SCALING_EXCLUDE_FAINTED   FALSE
+#define B_TRAINER_SCALING_ENABLED             TRUE
+#define B_TRAINER_SCALING_DEFAULT_MODE        LEVEL_SCALING_TO_LEVEL_CAP
+#define B_TRAINER_SCALING_LEVEL_AUGMENT       1     // ±127 levels
+#define B_TRAINER_SCALING_LEVEL_VARIATION_PCT 10    // Random reduction as % of base level (0–100)
+#define B_TRAINER_SCALING_MIN_LEVEL           0     // 0 = no minimum
+#define B_TRAINER_SCALING_MAX_LEVEL           0     // 0 = no maximum
+#define B_TRAINER_SCALING_MANAGE_EVOLUTIONS   TRUE
+#define B_TRAINER_SCALING_EXCLUDE_FAINTED     FALSE
+#define B_TRAINER_SCALING_SCALE_EVS           FALSE // Opt-in: scale defined EVs to scaled level
+#define B_TRAINER_SCALING_SCALE_MOVES         FALSE // Opt-in: filter trainer moves by legality at scaled level
+#define B_TRAINER_SCALING_SCALE_ITEMS         FALSE // Opt-in: strip held items above allowed tier at scaled level
 ```
+
+Shared progression tier thresholds (used by move scaling, item scaling, and BST filtering):
+```c
+#define B_SCALING_TIER_MID_MIN_LEVEL        20
+#define B_SCALING_TIER_LATE_MIN_LEVEL       40
+#define B_SCALING_TIER_ENDGAME_MIN_LEVEL    100
+```
+
+Party-size scaling (caps trainer party count):
+```c
+#define B_TRAINER_PARTY_SIZE_MODE  PARTY_SIZE_SCALING_NONE
+//   PARTY_SIZE_SCALING_NONE             - no cap (full team)
+//   PARTY_SIZE_SCALING_BY_PLAYER_SIZE   - cap to player's current party size
+//   PARTY_SIZE_SCALING_BY_PLAYER_LEVEL  - cap via avg-level threshold table
+```
+Per-trainer override: set `.partySizeMode` in `level_scaling_rules.h`
+(0 / `PARTY_SIZE_SCALING_INHERIT` falls back to the global default). The
+avg-level table lives in `src/data/level_scaling_party_size_tiers.h`:
+```c
+const struct PartySizeTier gPartySizeScalingTiers[] = {
+    { .maxAvgLevel = 15,  .maxPartySize = 3 },
+    { .maxAvgLevel = 25,  .maxPartySize = 4 },
+    { .maxAvgLevel = 40,  .maxPartySize = 5 },
+    { .maxAvgLevel = 50,  .maxPartySize = 6 },
+};
+```
+When the cap reduces a team, `B_TRAINER_PARTY_SIZE_SORT` (per-trainer
+`.partySizeSort`, 0 = inherit) decides which mons are dropped:
+`PARTY_SIZE_SORT_NONE` (drop the tail / pool order),
+`PARTY_SIZE_SORT_KEEP_HIGHEST_BST` (drop lowest BST),
+`PARTY_SIZE_SORT_KEEP_LOWEST_BST` (drop highest BST), or
+`PARTY_SIZE_SORT_RANDOM`. BST is computed *after* level scaling and
+devolution, so e.g. a Heracross devolved to a low-level form is ranked on the
+devolved form's stats, not Heracross's.
+
+Pool interaction is hybrid: with `PARTY_SIZE_SORT_NONE` the reduced count is
+requested from the pool directly (pool stays authoritative, just fewer mons).
+With a BST/RANDOM sort the full intended team is drawn from the pool and then
+trimmed — a deliberate override of pool selection.
+
+BST ceilings per tier filter mons *before* the sort-based trim — any mon whose
+post-scale BST exceeds the ceiling is dropped regardless of sort mode:
+```c
+#define B_SCALING_BST_BELOW_MID         400   // level < MID threshold
+#define B_SCALING_BST_MID               540   // level MID–LATE
+#define B_SCALING_BST_LATE              999   // level LATE–ENDGAME (no limit)
+#define B_SCALING_BST_ABOVE_ENDGAME     999   // level ENDGAME+ (no limit)
+```
+
+Ace mon exemption: mons tagged `MON_POOL_TAG_ACE` bypass both the BST ceiling
+filter and the party-size trim when this is TRUE:
+```c
+#define B_TRAINER_PARTY_ACE_EXEMPT      TRUE
+```
+
+Held-item tiers are curated in `src/data/item_progression_tiers.h` (sparse
+`gItemProgressionTier[ITEMS_COUNT]`; unlisted items default to
+`ITEM_TIER_DEFAULT` and are never stripped). When a held item's tier exceeds
+the scaled level's allowance, the item is set to `ITEM_NONE`. A trainer is
+never given *more* mons than its defined party — the cap only reduces.
 
 Wild Pokémon defaults:
 ```c
 #define B_WILD_SCALING_ENABLED              TRUE
-#define B_WILD_SCALING_DEFAULT_MODE         LEVEL_SCALING_TO_LEVEL_CAP
-#define B_WILD_SCALING_LEVEL_AUGMENT        0
-#define B_WILD_SCALING_LEVEL_VARIATION      0
+#define B_WILD_SCALING_DEFAULT_MODE         LEVEL_SCALING_PARTY_AVG
+#define B_WILD_SCALING_LEVEL_AUGMENT        -3
+#define B_WILD_SCALING_LEVEL_VARIATION_PCT  15      // Random reduction as % of base level
 #define B_WILD_SCALING_MIN_LEVEL            0
 #define B_WILD_SCALING_MAX_LEVEL            0
 #define B_WILD_SCALING_MANAGE_EVOLUTIONS    TRUE
-#define B_WILD_SCALING_EXCLUDE_FAINTED      TRUE
+#define B_WILD_SCALING_EXCLUDE_FAINTED      FALSE
 ```
 
 Evolution system:
@@ -116,6 +150,7 @@ enum LevelScalingMode {
     LEVEL_SCALING_PARTY_AVG,               // Player's average party level
     LEVEL_SCALING_PARTY_HIGHEST,           // Player's highest level
     LEVEL_SCALING_PARTY_LOWEST,            // Player's lowest level
+    LEVEL_SCALING_PARTY_OR_PC_HIGHEST,     // Highest in party or PC
 };
 ```
 
@@ -124,12 +159,36 @@ Configuration structure:
 struct LevelScalingConfig {
     u8 mode;                    // enum LevelScalingMode
     s8 levelAugmentAdd;         // Add/subtract from base (-127 to +127)
-    u8 levelVariation;          // Random reduction (0-255)
+    u8 levelVariationPct;       // Random reduction as % of base level (0 = none, 10 = up to 10%)
     u8 minLevel;                // Minimum level (0 = no minimum)
     u8 maxLevel;                // Maximum level (0 = no maximum)
     bool8 manageEvolutions;     // Auto-devolve if needed
     bool8 excludeFainted;       // Exclude fainted from party calcs
-    u8 reserved[1];             // Future expansion
+    bool8 scaleEVs;             // Scale defined EVs proportionally to scaled level
+    bool8 scaleMoves;           // Filter trainer moves; refill empty slots from learnset
+    bool8 scaleItems;           // Strip held items above the allowed tier at scaled level
+    u8 partySizeMode;           // enum PartySizeScalingMode (INHERIT = use global default)
+    u8 partySizeSort;           // enum PartySizeSortMode (INHERIT = use global default)
+};
+```
+
+Move progression tier (gates non-natural moves on a scaled-down mon):
+```c
+enum MoveProgressionTier {
+    MOVE_TIER_DEFAULT = 0,  // Always allowed (no gate)
+    MOVE_TIER_MID,          // >= B_SCALING_TIER_MID_MIN_LEVEL
+    MOVE_TIER_LATE,         // >= B_SCALING_TIER_LATE_MIN_LEVEL
+    MOVE_TIER_ENDGAME,      // >= B_SCALING_TIER_ENDGAME_MIN_LEVEL
+};
+```
+
+Item progression tier (gates held items on a scaled-down mon):
+```c
+enum ItemProgressionTier {
+    ITEM_TIER_DEFAULT = 0,  // Always allowed (no gate)
+    ITEM_TIER_MID,          // >= B_SCALING_TIER_MID_MIN_LEVEL
+    ITEM_TIER_LATE,         // >= B_SCALING_TIER_LATE_MIN_LEVEL
+    ITEM_TIER_ENDGAME,      // >= B_SCALING_TIER_ENDGAME_MIN_LEVEL
 };
 ```
 
@@ -158,7 +217,7 @@ struct EvolutionOverride {
 
 Key functions:
 - `CalculatePlayerPartyBaseLevel()` - Calculates base level from player's party (cached)
-- `CalculateScaledLevel()` - Applies augmentation, variation, and clamping to base level
+- `CalculateScaledLevel()` - Applies augmentation, % variation, and clamping to base level
 - `GetTrainerLevelScalingConfig()` - Returns config for trainer, defaults to global config
 - `ValidateSpeciesForLevel()` - Devolves species if level too low for evolution
 - `GetEvolutionLevelForSpecies()` - Finds level required to evolve into species
@@ -168,6 +227,9 @@ Key functions:
 - `InvalidatePartyLevelCache()` - Clears cached party levels for new battle
 - `CalculateWildScaledLevel()` - Calculates wild Pokémon level from config
 - `CalculateWildScaledSpecies()` - Devolves wild Pokémon if needed
+- `TryApplyScaledTrainerEVs()` - When `.scaleEVs`, scales EVs to `min(level*10, 510)` budget
+- `IsMovePermittedAtLevel()` - Tier-gate predicate for trainer-defined moves
+- `MaybeFilterTrainerMoves()` - When `.scaleMoves`, filters illegal moves and tops up from learnset
 
 **New:** `include/level_scaling.h` (120 lines)
 - Public API declarations for all scaling functions
@@ -185,6 +247,14 @@ Key functions:
 - Stone evolutions (Ninetales, Arcanine, Clefable, etc.)
 - Friendship evolutions (Crobat, Blissey, etc.)
 - Special evolutions (Milotic, Sylveon, etc.)
+
+**New:** `src/data/move_progression_tiers.h`
+- Sparse `gMoveProgressionTier[MOVES_COUNT]` array indexed by move ID
+- Anything not listed defaults to `MOVE_TIER_DEFAULT` (no gate)
+- Used by `IsMovePermittedAtLevel` and the moveset filter
+- For wide curation, `tools/dump_move_tiers.py` generates a power-heuristic
+  stub of every move (≥120 → ENDGAME, ≥90 → LATE, ≥70 → MID, else DEFAULT)
+  with `// power=X cat=Y` comments per line for hand-editing.
 
 ---
 
@@ -257,16 +327,18 @@ Test scripts accessible via Debug Menu → Scripts:
 
 **Script 1:** Quick Party Setup
 - Creates test party with levels 10, 20, 30, 40, 50, 60
-- Sets all 8 badges (for level cap)
+- Strong Pokémon (Dragonite, Metagross, Garchomp, Salamence, Tyranitar, Lucario)
+- Perfect IVs, competitive EVs, competitive movesets
+- Sets all 8 badges (level cap = 70)
 - Party average = 35
 
-**Scripts 2-7:** Scaling Tests
-- Script 2 (Roxanne): Scale to level cap
-- Script 3 (Brawly): Party average + 3
-- Script 4 (Wattson): Party highest ± 2 variation
-- Script 5 (Flannery): Party lowest + 5
-- Script 6 (Norman): Party highest, with a minimum level 25, maximum level 50, ± 3 variation
-- Script 7 (Winona): Evolution management test (level cap - 20)
+**Scripts 3-8:** Scaling Tests
+- Script 3 (Roxanne): Scale to level cap
+- Script 4 (Brawly): Party average + 3
+- Script 5 (Wattson): Party highest ± 2 variation
+- Script 6 (Flannery): Party lowest + 5
+- Script 7 (Norman): Party/PC highest with min/max clamps
+- Script 8 (Winona): Evolution management test (level cap - 20)
 
 ---
 
@@ -357,6 +429,71 @@ static bool8 IsSpeciesLegalAtLevel(u16 species, u8 level)
 }
 ```
 
+### EV Scaling (opt-in)
+
+When a trainer's config has `.scaleEVs = TRUE`, defined EVs are scaled
+proportionally to the scaled level using the EV-allocator algorithm:
+
+```
+budget = min(scaledLevel * 10, 510)
+if (definedTotal <= budget):  pass through unchanged
+else:                          scaled[i] = defined[i] * budget / definedTotal
+```
+
+This gives a level-1 mon 10 EVs to spend, a level-25 mon 250, and a level-51+
+mon the full 510 - matching player progression. Truncation residual (a handful
+of EVs lost to integer division) is dropped.
+
+Implementation: `TryApplyScaledTrainerEVs` returns TRUE when scaling is
+applied; the caller (`battle_main.c`) skips the vanilla SetMonData EV path in
+that case.
+
+### Move Progression Tiers (opt-in)
+
+Each move can be classified into one of four tiers:
+
+| Tier | Allowed at scaled level >= |
+|---|---|
+| `MOVE_TIER_DEFAULT` | always (no gate) |
+| `MOVE_TIER_MID` | `B_SCALING_TIER_MID_MIN_LEVEL` (default 20) |
+| `MOVE_TIER_LATE` | `B_SCALING_TIER_LATE_MIN_LEVEL` (default 40) |
+| `MOVE_TIER_ENDGAME` | `B_SCALING_TIER_ENDGAME_MIN_LEVEL` (default 100) |
+
+Per-move classifications live in `src/data/move_progression_tiers.h` (sparse
+array, anything unlisted defaults to `MOVE_TIER_DEFAULT`). The starter set
+covers ~80 high-impact moves; for wider curation, run
+`tools/dump_move_tiers.py` which auto-suggests tiers from base power.
+
+**Predicate:** `IsMovePermittedAtLevel(move, level)` - TRUE if the tier
+threshold is met (or the move has no tier).
+
+### Moveset Filter (opt-in)
+
+When `.scaleMoves = TRUE`, after `CustomTrainerPartyAssignMoves` runs we
+post-process the assigned moveset:
+
+**Pass 1 - filter:** for each defined move, keep it if EITHER
+1. it's in the *scaled* species' level-up learnset at level ≤ scaledLevel, OR
+2. `IsMovePermittedAtLevel(move, scaledLevel)` returns TRUE.
+
+Otherwise drop it.
+
+**Pass 2 - topup:** for each empty slot remaining, pick the highest-level
+non-duplicate move from the scaled species' level-up learnset (≤ scaledLevel).
+Walking high → low ensures the strongest natural move available is chosen
+first.
+
+**Example:** `Gyarados` defined with `Waterfall / Crunch / Earthquake / Dragon
+Dance`, scaled to level 12:
+- Devolves to Magikarp (manageEvolutions).
+- Magikarp's learnset at ≤12: `Splash / Tackle / Flail`. None of the four
+  trainer moves are in it.
+- Tier gate at L12: Earthquake (LATE), Dragon Dance (MID), Crunch (MID),
+  Waterfall (MID) all blocked.
+- All four dropped → topped up with `Flail / Tackle / Splash` from learnset.
+
+Both `MON_DATA_MOVE*` and `MON_DATA_PP*` are written back.
+
 ### Performance Optimization
 
 **Party Level Caching:**
@@ -368,6 +505,7 @@ static struct {
     u8 partyAverage;
     u8 partyHighest;
     u8 partyLowest;
+    u8 partyOrPCHighest;
     bool8 cached;
 } sPartyLevelCache;
 ```
@@ -376,6 +514,7 @@ static struct {
 1. Invalidated at battle start (`firstTrainer == TRUE`)
 2. First calculation stores all 4 values
 3. Subsequent calls return cached values
+4. Massive performance gain for `PARTY_OR_PC_HIGHEST` (scans all 420 PC slots)
 
 **Always enabled** - no config option needed (pure optimization, no gameplay impact)
 
@@ -390,10 +529,14 @@ static struct {
    - PARTY_HIGHEST → GetPlayerPartyHighestLevel()
    - etc.
 3. Apply augmentation: base + levelAugmentAdd
-4. Apply variation: random(0, levelVariation)
+4. Apply % variation: reduce by random(0, base * levelVariationPct / 100)
+   (floor of 1 when pct is non-zero)
 5. Clamp to min/max bounds
-6. Validate species for level
+6. Validate species for level (devolve if illegal)
 7. Pass scaled level & species to CreateMon()
+8. CustomTrainerPartyAssignMoves writes trainer-defined moves
+9. If .scaleMoves: MaybeFilterTrainerMoves drops illegal moves, refills from learnset
+10. If .scaleEVs: TryApplyScaledTrainerEVs scales EVs proportionally; else vanilla EV set
 ```
 
 **Wild Pokémon:**
@@ -411,20 +554,20 @@ static struct {
 [TRAINER_ROXANNE_1] = {
     .mode = LEVEL_SCALING_TO_LEVEL_CAP,
     .levelAugmentAdd = 2,
-    .levelVariation = 0,
+    .levelVariationPct = 0,
     .manageEvolutions = TRUE,
 },
 ```
 
-**Example 2: Random trainer with variation**
+**Example 2: Random trainer with % variation**
 ```c
 [TRAINER_YOUNGSTER_JOEY] = {
     .mode = LEVEL_SCALING_PARTY_AVG,
     .levelAugmentAdd = -5,        // 5 levels below player
-    .levelVariation = 3,          // Random 0-3 reduction
+    .levelVariationPct = 10,      // Random 0-10% reduction of base
     .manageEvolutions = TRUE,
 },
-// Result: If party avg = 30, Joey will be 22-25
+// Result: If party avg = 30, Joey base = 25, variation up to 10% (~2-3 levels) → 22-25
 ```
 
 **Example 3: Elite Four with clamps**
@@ -432,19 +575,33 @@ static struct {
 [TRAINER_SIDNEY] = {
     .mode = LEVEL_SCALING_PARTY_AVG,
     .levelAugmentAdd = 5,
-    .levelVariation = 2,
+    .levelVariationPct = 5,
     .minLevel = 55,
     .maxLevel = 75,
     .manageEvolutions = TRUE,
 },
 ```
 
-**Example 4: Using preset macros**
+**Example 4: Final-team trainer scaled down with full opt-in**
+```c
+[TRAINER_STEVEN] = {
+    .mode = LEVEL_SCALING_PARTY_AVG,
+    .levelAugmentAdd = 3,
+    .manageEvolutions = TRUE,    // Devolve mons if scaledLevel too low
+    .scaleEVs = TRUE,            // EV budget = min(scaledLevel * 10, 510)
+    .scaleMoves = TRUE,          // Drop illegal moves, refill from learnset
+},
+// Define Steven's "final" team in trainers.party with fully-evolved mons and
+// endgame movesets - at low scaled levels they'll devolve, drop unreachable
+// moves, and use age-appropriate EV totals.
+```
+
+**Example 5: Using preset macros**
 ```c
 [TRAINER_RIVAL] = LEVEL_SCALING_CONFIG_PARTY_HIGHEST,
 ```
 
-**Example 5: Explicit opt-out**
+**Example 6: Explicit opt-out**
 ```c
 [TRAINER_WALLY_VR_1] = LEVEL_SCALING_CONFIG_NONE,
 ```
@@ -473,13 +630,36 @@ B_WILD_SCALING_LEVEL_VARIATION = 3
 ### Quick Test (Recommended)
 
 1. Start new game, use Debug Menu → Scripts → Script 1 to setup test party
-2. Run Scripts 2-7 to test each scaling mode:
-   - **Script 2:** All enemies level 100 (level cap)
-   - **Script 3:** All enemies level 38 (party avg 35 + 3)
-   - **Script 4:** Enemies level 58-60 (party high 60 ± 2)
-   - **Script 5:** All enemies level 15, devolved species (party low 10 + 5)
-   - **Script 6:** All enemies level 50 (clamped to max)
-   - **Script 7:** All enemies level 50, devolved species (level cap 70 - 20)
+	- **Dragonite** Level 10 (lowest)
+	- **Metagross** Level 20
+	- **Garchomp** Level 30
+	- **Salamence** Level 40
+	- **Tyranitar** Level 50
+	- **Lucario** Level 60 (highest)
+	- Sets all 8 badges (level cap = 70)
+	- **Party Average = 35**
+2. Run Scripts 3-8 to test each scaling mode:
+   - **Script 3:**
+	   - All enemies level 70 (level cap)
+	   - Try with different badge counts
+   - **Script 4:**
+	   - All enemies level 38 (party avg 35 + 3)
+	   - Faint some mons before battle, see average recalculate
+   - **Script 5:**
+	   - Enemies level 58-60 (party high 60 ± 2)
+   - **Script 6:**
+	   - All enemies level 15, devolved species (party low 10 + 5)
+   - **Script 7:**
+	   - All enemies level 50 (clamped to max)
+	   - Store level 100 in PC, still **50**
+	   - Use low level party, enemies at **25** (min clamp)
+- **Script 8:**
+	- All enemies level 50, devolved species (cap 70 - 20)
+	* ***Look for pre-evolutions!**
+		- Dragonair instead of Dragonite
+		- Trade evolutions stay (Alakazam, Gengar) due to overrides
+- **Walk in grass/surf:**
+	- Wild levels = **35** (party average)
 
 ### Comprehensive Testing
 
@@ -506,30 +686,25 @@ B_WILD_SCALING_LEVEL_VARIATION = 3
 - ✅ Stone evolutions use overrides (Ninetales, Arcanine at configured minimums)
 - ✅ Base forms always legal
 
+**EV Scaling (`.scaleEVs`):**
+- ✅ Defined EVs ≤ budget pass through unchanged
+- ✅ Defined EVs > budget scale proportionally to `min(level*10, 510)`
+- ✅ Per-stat ratios preserved
+- ✅ Falls back to vanilla SetMonData EV path when not opted in
+
+**Moveset Filter (`.scaleMoves`):**
+- ✅ Moves in scaled species' learnset at ≤ scaledLevel always kept
+- ✅ Moves passing tier gate kept even if not in learnset
+- ✅ Moves failing both tests are dropped
+- ✅ Empty slots topped up from learnset, highest-level first, no duplicates
+- ✅ PP recalculated for all final slots
+
 **Edge Cases:**
 - ✅ Empty party defaults to level 1
 - ✅ All fainted party with excludeFainted=TRUE defaults to level 1
+- ✅ PC scanning works for PARTY_OR_PC_HIGHEST mode
 - ✅ Cache invalidation works between battles
 - ✅ Double battles create scaled parties correctly
-
----
-
-## ROM Impact
-
-**Size:** ~25 KB added
-- `level_scaling.c`: ~18 KB compiled
-- `level_scaling_rules.h`: ~3 KB (sparse array)
-- `level_scaling_evolution_overrides.h`: ~2 KB
-- Other modifications: ~2 KB
-
-**Memory:** 5 bytes RAM (party level cache)
-- No save block modifications
-- No additional flags or variables
-- Zero save compatibility impact
-
-**Performance:**
-- Negligible for most modes (single party scan per battle)
-- Cache prevents recalculation for each Pokémon in trainer party
 
 ---
 
@@ -537,4 +712,7 @@ B_WILD_SCALING_LEVEL_VARIATION = 3
 
 **Design & Implementation:** fisham33
 
-**Inspiration:** ravepossum's trainer_level_scaling branch
+**Inspiration:** 
+- ravepossum's trainer_level_scaling branch (identified correct integration point)
+
+**Testing:** fisham33
