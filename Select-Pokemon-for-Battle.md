@@ -1,16 +1,18 @@
-This guide documents the party selection system that allows players to choose a specific number of Pokémon from their party before starting a trainer battle.
+This guide documents the party selection system that lets a script force the player to choose a limited number of Pokémon from their party before a trainer battle, then restores the full party afterwards.
 
 Credits: [fisham33](https://github.com/fisham33)
+
+Built against pokeemerald-expansion 1.17.1.
 
 ---
 ## Installation
 Either pull this branch directly:
-```
+```bash
   git pull https://github.com/fisham-org/pokeemerald-expansion-features.git refs/heads/feature/select-mons-for-battle
 ```
 
 Or add this repo as a remote, pull the branch, then (optionally) delete the remote:
-```
+```bash
   git remote add fisham-org https://github.com/fisham-org/pokeemerald-expansion-features
   git pull fisham-org feature/select-mons-for-battle
 ```
@@ -18,264 +20,232 @@ Or add this repo as a remote, pull the branch, then (optionally) delete the remo
 ---
 
 ## Overview
-This feature adds the ability to create trainer battles where the player must select a limited number of Pokemon from their party before battle begins. 
+
+`trainerbattle_selectmons` is a drop-in replacement for `trainerbattle_single` that inserts a Battle-Frontier-style party selection screen between the trainer's intro text and the battle itself. The player picks up to N Pokémon in order, battles with only those, and gets their full party back when the battle ends - win, lose or white out.
+
+Note: a battle party limit number higher than 4 currently isn't supported but I can probably fix this if it's a big enough issue!!
 
 https://github.com/user-attachments/assets/123de86a-a446-4b71-bf7b-8c62bb1c2afd
 
 ---
+
 ### Features
-- Force player to select a specified number of Pokemon from party before battle (1-6 configurable)
-- Supports both single and double battles
-- Automatic party save and restore around battle
-- Battle continues script on loss instead of whiteout
-- Graceful cancellation handling returns to normal script flow
-- Uses existing Battle Frontier data structure/pattern
-- Helper macro `trainerbattle_selectmons` for easy script integration
 
----
-## What Changed and Why
-
-### Constants & Data Structure
-1. **Party Selection Limit** (`src/party_menu.c`):
-   - New static variable `sPartySelectionLimit` to override Battle Frontier defaults
-   - Allows 1-6 Pokemon selection for standard battles
-
-2. **Selected Order Storage** (existing):
-   - Uses `gSelectedOrderFromParty[MAX_FRONTIER_PARTY_SIZE]` array
-   - Stores in `FRONTIER_DATA_SELECTED_MON_ORDER` via frontier utility functions
-
-3. **Special Function** (`data/specials.inc`):
-   - Added `def_special ChoosePartyForStandardBattle`
-   - Reads party limit from VAR_0x8004
-   - Returns success/failure in VAR_RESULT
+- Force the player to select N Pokémon from their party before a trainer battle
+- Selection order is preserved - the first pick leads
+- Player may select **fewer** than N (minimum 1)
+- Party restored automatically, carrying all battle results (EXP, levels, evolutions, HP, status, PP) back onto the right party slots
+- Script continues after the battle instead of whiting out, with `VAR_RESULT` set to the battle outcome
+- Cancelling the selection screen restores the party and cleanly ends the script
+- Talking to an already-defeated trainer skips straight to the post-battle script
+- Reuses the existing Battle Frontier data structures - no new save data, flags or vars
+- Bonus helper macro `trainerbattle_continuescript` for a normal battle that continues the script on loss e.g. a gym leader or important story battle
 
 ---
 
-### Core Functionality
+## Usage
 
-**New: `src/script_pokemon_util.c`**
+### The macro
 
-Key functions:
-- `ChoosePartyForStandardBattle()` - Initiates party selection with VAR_0x8004 limit
-- `CB2_ReturnFromChooseVGCParty()` - Callback that sets VAR_RESULT based on selection
-
-**Modified: `src/party_menu.c` (+27 lines)**
-
-Key functions:
-- `SetPartySelectionLimit(u8 limit)` - Override Battle Frontier default selection count
-- `ClearPartySelectionLimit()` - Reset to default behavior after battle
-- `GetMaxBattleEntries()` - Modified to check sPartySelectionLimit first
-- `GetMinBattleEntries()` - Modified to check sPartySelectionLimit first
-
-**Modified: `src/battle_setup.c` (+30 lines, -14 deletions)**
-
-Key functions:
-- `ConvertDoubleToSingleIfNeeded()` - Helper extracted from main battle config
-- `BattleSetup_ConfigureTrainerBattle()` - Refactored to use helper function twice
-
-**Modified: `src/overworld.c` (+1 line)**
-
-Changes:
-- Added `#include "load_save.h"` for save/load functions
-
----
-
-### Script Macros
-
-**New: `asm/macros/event.inc` (+30 lines)**
-
-New macros:
-- `trainerbattle_continuescript` - Trainer battle that continues script on loss
-- `trainerbattle_selectmons` - Complete party selection + battle flow with auto-restore
-
-The `trainerbattle_selectmons` macro:
-1. Saves current party
-2. Fades to black
-3. Opens party selection menu (a specified number of Pokemon)
-4. If cancelled: restores party and releases
-5. If confirmed: reduces party to selected mons, saves order, starts battle
-6. Post-battle script handles party restoration
-
----
-
-### Debug Example
-
-**Modified: `data/scripts/debug.inc` (+42 lines, -2 deletions)**
-
-New scripts:
-- `Debug_EventScript_Script_2` - Example using `trainerbattle_selectmons` with Roxanne (2 mon limit)
-- `Debug_EventScript_PostBattleRestoreParty` - Post-battle handler that restores party
-- `Debug_EventScript_RestoreParty` - Utility to restore party and save order
-- `Debug_EventScript_WhiteOut` - Handles loss scenario with whiteout
-
----
-
-## Technical Details
-
-### Using the `trainerbattle_selectmons` Macro
-
-The macro signature is:
-```assembly
+```
 trainerbattle_selectmons trainer, intro_text, lose_text, post_battle_script, num_pokemon
 ```
 
-**Parameters:**
-- `trainer`: Trainer ID constant (e.g., TRAINER_ROXANNE_1)
-- `intro_text`: Text shown before battle
-- `lose_text`: Text shown when player loses
-- `post_battle_script`: Script to execute after battle (handles restoration)
-- `num_pokemon`: Number of Pokemon to select (1-6)
+| Parameter | Meaning |
+| --- | --- |
+| `trainer` | Trainer ID constant, e.g. `TRAINER_ROXANNE_1` |
+| `intro_text` | Text shown *before* the selection screen |
+| `lose_text` | Trainer's text on player defeat |
+| `post_battle_script` | Script entered after the battle, with the party already restored |
+| `num_pokemon` | How many Pokémon the player may bring (**1-4**, see Limitations) |
 
-**Example:**
-```assembly
-trainerbattle_selectmons TRAINER_ROXANNE_1, RoxanneIntro, RoxanneDefeat, PostBattle_RestoreParty, 2
+The caller is responsible for `lock` and `faceplayer`:
+
+```asm
+RustboroCity_Gym_EventScript_Roxanne::
+	lock
+	faceplayer
+	trainerbattle_selectmons TRAINER_ROXANNE_1, RustboroCity_Gym_Text_RoxanneIntro, RustboroCity_Gym_Text_RoxanneDefeat, RustboroCity_Gym_EventScript_PostBattleHandler, 3
+	end
 ```
 
-### Post-Battle Script Pattern
+### The post-battle script
 
-Your post-battle script should:
-1. Call a restoration subroutine that:
-   - Saves selected order: `setvar VAR_0x8004, FRONTIER_UTIL_FUNC_SAVE_PARTY` + `special CallFrontierUtilFunc`
-   - Restores full party: `special LoadPlayerParty`
-   - Returns to caller
-2. Check VAR_RESULT to determine win (1) or loss (0)
-3. Branch accordingly
+`post_battle_script` is entered with the party **already restored** and `VAR_RESULT` holding the battle outcome (`B_OUTCOME_WON` = 1, `B_OUTCOME_LOST` = 0). It is also entered directly, with `VAR_RESULT = B_OUTCOME_WON`, when the player talks to an already-defeated trainer - so it needs to handle the repeat-conversation case too.
 
-**Example:**
-```assembly
-PostBattle_Restore::
-    call RestorePartySubroutine
-    switch VAR_RESULT
-    case 1, Script_PlayerWon
-    case 0, Script_PlayerLost
-    end
+You do **not** need to restore the party yourself. You **do** need to handle the loss branch and to `release`/`releaseall`.
 
-RestorePartySubroutine::
-    setvar VAR_0x8004, FRONTIER_UTIL_FUNC_SAVE_PARTY
-    special CallFrontierUtilFunc
-    special LoadPlayerParty
-    return
+```asm
+RustboroCity_Gym_EventScript_PostBattleHandler::
+	switch VAR_RESULT
+	case 1, RustboroCity_Gym_EventScript_RoxanneWon
+	case 0, RustboroCity_Gym_EventScript_WhiteOut
+	end
+
+RustboroCity_Gym_EventScript_RoxanneWon::
+	@ First win? Run the badge ceremony rather than ordinary dialogue
+	goto_if_unset FLAG_BADGE01_GET, RustboroCity_Gym_EventScript_RoxanneDefeated
+	specialvar VAR_RESULT, ShouldTryRematchBattle
+	goto_if_eq VAR_RESULT, TRUE, RustboroCity_Gym_EventScript_RoxanneRematch
+	msgbox RustboroCity_Gym_Text_RoxannePostBattle, MSGBOX_DEFAULT
+	release
+	end
+
+RustboroCity_Gym_EventScript_WhiteOut::
+	fadescreen FADE_TO_BLACK
+	special SetCB2WhiteOut
+	waitstate
+	end
 ```
 
-### How Party Selection Works
+A complete worked example - the Rustboro Gym converted to Poryscript with Roxanne as a 3-Pokémon selectmons battle, including badge ceremony, TM reward and rematch handling - ships in `data/maps/RustboroCity_Gym/scripts.pory`. `Debug_EventScript_Script_1` triggers it from the debug menu.
 
-1. **Setup Phase:**
-   - Macro calls `special SavePlayerParty` to backup full party
-   - Fades screen to black for transition
-   - Sets VAR_0x8004 to desired Pokemon count
-   - Calls `special ChoosePartyForStandardBattle`
+---
 
-2. **Selection Phase:**
-   - `ChoosePartyForStandardBattle()` clamps input to 1-6 range
-   - Calls `SetPartySelectionLimit()` to override default
-   - Opens half-party selection UI via `InitChooseHalfPartyForBattle()`
-   - Player selects a specified number of Pokemon in order
-   - On confirm: stores selection in `gSelectedOrderFromParty[]`
-   - On cancel: array index 0 = 0
+## What Changed and Why
 
-3. **Battle Phase:**
-   - If confirmed (VAR_RESULT = 1):
-     - `special ReducePlayerPartyToSelectedMons` shrinks party
-     - Stores order in `FRONTIER_DATA_SELECTED_MON_ORDER`
-     - Starts trainer battle
-   - If cancelled (VAR_RESULT = 0):
-     - Restores party immediately
-     - Releases and ends script
+### Data
 
-4. **Restoration Phase:**
-   - Post-battle script must manually call `special LoadPlayerParty`
-   - Should also save selected order before restoring (optional but recommended)
-   - Calls `ClearPartySelectionLimit()` automatically on callback
+1. **Party selection limit** (`src/party_menu.c`)
+   - `static EWRAM_DATA u8 sPartySelectionLimit` overrides the Battle Frontier's facility-derived selection count. `0` means "use the facility default", so the frontier is untouched when the feature is idle.
 
-### Double Battle Handling
+2. **Party backup** (`src/script_pokemon_util.c`)
+   - `sSelectMonsBackupParty[PARTY_SIZE]` plus a count and a restore flag. A dedicated static buffer rather than `SavePlayerParty()`/`LoadPlayerParty()`, because the battle engine's own auto-save writes over `gSaveBlock1Ptr->playerParty` mid-battle and would destroy the backup.
 
-The `ConvertDoubleToSingleIfNeeded()` helper prevents issues when:
-- Trainer has only 1 Pokemon (can't do doubles)
-- Player doesn't have 2 usable mons (`GetMonsStateToDoubles_2() != PLAYER_HAS_TWO_USABLE_MONS`)
+3. **Selection order** (existing)
+   - Reuses `gSelectedOrderFromParty[]` and `FRONTIER_DATA_SELECTED_MON_ORDER`.
 
-Automatically converts:
-- `TRAINER_BATTLE_DOUBLE` → `TRAINER_BATTLE_SINGLE`
-- `TRAINER_BATTLE_CONTINUE_SCRIPT_DOUBLE` → `TRAINER_BATTLE_CONTINUE_SCRIPT`
-- `TRAINER_BATTLE_REMATCH_DOUBLE` → `TRAINER_BATTLE_REMATCH`
+---
 
-This function is called twice in `BattleSetup_ConfigureTrainerBattle()`:
-1. After converting singles to doubles (BATTLE_MODE_FORCE_DOUBLE)
-2. At the end of configuration (all cases)
+### Core functionality
 
-### Data Flow Diagram
+**`src/script_pokemon_util.c`**
+
+| Function | Role |
+| --- | --- |
+| `ChoosePartyForStandardBattle()` | Special. Reads the count from `VAR_0x8004`, clamps it, sets the selection limit and opens the half-party UI via `InitChooseHalfPartyForBattle()`. |
+| `CB2_ReturnFromChoosingParty()` | Sets `VAR_RESULT` to `FALSE` if `gSelectedOrderFromParty[0] == 0` (cancelled) else `TRUE`, clears the limit, returns to the field. |
+| `SaveSelectMonsParty()` | Special. Copies the full party into the backup and arms the restore flag. |
+| `LoadSelectMonsParty()` | Special. Restores the backup, writes the battle-affected copies of the selected Pokémon back into their original slots, then calls `SavePlayerParty()` so the result survives a whiteout warp. Early-returns if not armed. |
+| `RestoreSelectMonsPartyAfterBattle()` | C-side safety net called from `CB2_EndTrainerBattle()`. |
+| `IsSelectMonsBattleActive()` | Exported predicate for downstream whiteout handling (e.g. Nuzlocke rules). |
+
+The restore is order-aware: `gSelectedOrderFromParty` is 1-indexed into the *original* party, so `LoadSelectMonsParty()` snapshots the compacted battle party, restores the backup wholesale, then copies each battle-affected Pokémon back to `gSelectedOrderFromParty[i] - 1`.
+
+**`src/party_menu.c`**
+
+- `SetPartySelectionLimit()` / `ClearPartySelectionLimit()` - new exported setters.
+- `GetMaxBattleEntries()` - returns the limit when set, clamped down to `gPlayerPartyCount`, so a 3-Pokémon requirement still works with a 2-Pokémon party.
+- `GetMinBattleEntries()` - returns `1` when the limit is set, which is what allows bringing fewer than the maximum.
+- `CheckBattleEntriesAndGetMessage()` - the duplicate-entry loops now skip empty slots. Without this, an unfilled slot compared as slot 0 and the menu rejected the selection with "Pokémon can't be the same".
+
+**`src/battle_setup.c`**
+
+- `RestoreSelectMonsPartyAfterBattle()` added to `CB2_EndTrainerBattle()`, right after `HandleBattleVariantEndParty()`. This is what makes a loss safe - the wrapper script does not necessarily run on the whiteout path, so the restore has to happen in C.
+
+**`data/specials.inc`**
+
+- `ChoosePartyForStandardBattle`, `SaveSelectMonsParty`, `LoadSelectMonsParty`.
+
+---
+
+### Script macros (`asm/macros/event.inc`)
+
+`trainerbattle_selectmons` expands to:
+
+1. `checktrainerflag` → if already defeated, set `VAR_RESULT = B_OUTCOME_WON` and jump straight to `post_battle_script`.
+2. `msgbox \intro_text` - shown before the selection screen, since the engine's own intro snippet is disabled.
+3. `special SaveSelectMonsParty`.
+4. `fadescreen FADE_TO_BLACK`, `setvar VAR_0x8004, \num_pokemon`, `special ChoosePartyForStandardBattle`, `waitstate`.
+5. `VAR_RESULT == 0` → restore party, `releaseall`, `end`.
+6. Otherwise `special ReducePlayerPartyToSelectedMons`, then store the order via `FRONTIER_UTIL_FUNC_SET_DATA` / `FRONTIER_DATA_SELECTED_MON_ORDER`.
+7. Raw `trainerbattle` whose return address is an internal wrapper label.
+8. Wrapper: `special LoadSelectMonsParty`, `specialvar VAR_RESULT, GetBattleOutcome`, `goto \post_battle_script`.
+
+The raw `trainerbattle` flags are `isDouble = FALSE`, `playMusicA = TRUE`, `playMusicB = FALSE`, `isRematch = FALSE`, `continueScript = FALSE`, `facePlayer = FALSE`, `earlyRival = FALSE`, `skipFlagCheck = TRUE`.
+
+- **`skipFlagCheck = TRUE`** - the macro already ran its own `checktrainerflag`, and the party has been reduced by this point, so the engine must not bail out to its own post-battle path.
+- **`continueScript = FALSE`** - counter-intuitive, but in 1.17 `BattleSetup_ConfigureTrainerBattle()` pushes `gotopostbattlescript` + `return` when `continueScript` is TRUE and `gotobeatenscript` + `releaseall` + `end` when it is FALSE. Only `gotobeatenscript` jumps to the return address unconditionally, which is what routes control into the wrapper after both a win and a loss.
+- **`facePlayer = FALSE`** - the caller handles `lock` and `faceplayer`.
+
+---
+
+### Restoration paths
+
+| Path | Trigger | Notes |
+| --- | --- | --- |
+| C side | `CB2_EndTrainerBattle()` → `RestoreSelectMonsPartyAfterBattle()` | Always runs at the end of a trainer battle. Covers loss/whiteout, where the wrapper script may never execute. |
+| Script side | wrapper label → `special LoadSelectMonsParty` | Runs on the normal return path. Early-returns because the C-side restore already disarmed the flag. |
+
+The script-side call is guaranteed to have run before `post_battle_script` reads the party, and the C-side call is guaranteed to run at all.
+
+---
+
+### Flow
 
 ```
-Script starts
+lock / faceplayer (caller)
     ↓
-special SavePlayerParty (backup full party)
+checktrainerflag ──yes──→ VAR_RESULT = B_OUTCOME_WON ──→ post_battle_script
+    ↓ no
+msgbox intro_text
+    ↓
+special SaveSelectMonsParty      (backup + arm restore flag)
     ↓
 fadescreen FADE_TO_BLACK
+setvar VAR_0x8004, num_pokemon
+special ChoosePartyForStandardBattle  →  party selection menu
     ↓
-setvar VAR_0x8004, num_pokemon (e.g., 2)
-    ↓
-special ChoosePartyForStandardBattle
-    ↓
-    [Party Selection Menu]
-    ↓
-Player selects mons OR cancels
-    ↓
-goto_if_eq VAR_RESULT, 0, cancelled
-    ↓
-┌──────────────┴──────────────┐
-│                             │
-Cancelled (0)              Confirmed (1)
-│                             │
-special LoadPlayerParty    special ReducePlayerPartyToSelectedMons
-releaseall                    │
-end                           Save order to FRONTIER_DATA
-                              │
-                           Start Battle
-                              │
-                        [Battle occurs]
-                              │
-                        Post-battle script
-                              │
-                        Restore party + order
-                              │
-                        Check VAR_RESULT
-                         ┌──────┴──────┐
-                       Win (1)      Loss (0)
-                         │              │
-                    Victory flow   Loss flow
+  ┌─ VAR_RESULT = 0 (cancel) ─→ LoadSelectMonsParty → releaseall → end
+  │
+  └─ VAR_RESULT = 1 (confirm)
+        ↓
+     ReducePlayerPartyToSelectedMons
+     CallFrontierUtilFunc (SET_DATA / SELECTED_MON_ORDER)
+        ↓
+     trainerbattle (skipFlagCheck=TRUE, continueScript=FALSE)
+        ↓
+     [battle]
+        ↓
+     CB2_EndTrainerBattle → RestoreSelectMonsPartyAfterBattle  ← restore happens here
+        ↓
+     gotobeatenscript → wrapper
+        ↓
+     VAR_RESULT = GetBattleOutcome
+        ↓
+     goto post_battle_script
 ```
 
 ---
 
 ## Testing
 
-- ✅ Select 1-6 Pokemon from party before battle
-- ✅ Party selection menu shows correct min/max limits
-- ✅ Selected Pokemon appear in battle in chosen order
-- ✅ Cancel party selection restores full party and ends script
-- ✅ Win battle → VAR_RESULT = 1, party restored
-- ✅ Lose battle → VAR_RESULT = 0, party restored
-- ✅ Selected order saved to Battle Frontier data correctly
-- ✅ Double battles convert to singles if player has < 2 usable mons
-- ✅ Double battles convert to singles if trainer has only 1 mon
-- ✅ Debug Script 2 functions correctly with Roxanne (2 mon limit)
-- ✅ Party restoration works in both win and loss scenarios
+No automated coverage - this is field/UI behaviour driven by event scripts. You can verify manually via debug script 1 (Roxanne, limit to 3 Pokémon):
+
+- Selection screen appears after the intro text, not before it
+- Selecting the full N works; selecting fewer works without a "Pokémon can't be the same" rejection
+- Selected Pokémon appear in battle in the chosen order
+- A 3-Pokémon requirement with a 2-Pokémon party clamps to 2
+- Cancelling restores the full party and ends the script with the player unlocked
+- Win → full party back, with EXP/levels/evolutions/HP/status/PP carried onto the correct original slots
+- Lose → full party back, whiteout branch runs, party state survives the warp
+- Non-selected Pokémon come back untouched
+- `VAR_RESULT` is 1 on win, 0 on loss when `post_battle_script` is entered
+- Badge ceremony and TM reward fire automatically on the first win, without re-talking to the leader
+- Talking to the already-defeated leader goes straight to post-battle dialogue, with no selection screen
+- Rematch path still reachable via `ShouldTryRematchBattle`
 
 ---
 
-## Rom Impact
+## Limitations
 
-**Size:** ~1-2KB added (across both commits)
-
-**Compatibility:**
-- No save data changes (uses existing Battle Frontier structures)
-- No flag or variable assignments needed
-
-**Performance:** Negligible (only runs during scripted events)
+- **`num_pokemon` must be 1-4.** `gSelectedOrderFromParty` is sized `MAX_FRONTIER_PARTY_SIZE` (4), so 5 or 6 overruns the array. Widening it to `PARTY_SIZE` along with the loops in `CursorCb_Enter()`, `ReducePlayerPartyToSelectedMons()` and `LoadSelectMonsParty()` would lift the cap.
+- **Single battles only.** The macro hard-codes `isDouble = FALSE`; a doubles variant would need its own macro and a minimum-of-2 rule. Note this doesn't apply if you use my [Battle Mode Toggle](https://github.com/fisham-org/pokeemerald-expansion-features/wiki/Battle-Mode-Toggle-(Extended-Options-menu)
+- **Caller must `lock` and `faceplayer`** before invoking the macro.
+- **The post-battle script owns the loss branch.** There is no default whiteout; omit the `case 0` handler and the player is stuck after a loss.
 
 ---
 
 ## Credits
 
-**Implementation:** fisham33 - Complete feature implementation and refactoring
-
-**Branch:** https://github.com/fisham33/pokeemerald-expansion/commit/57ad78b6791f0f8af501bf79dd95726002eb8fba
+**Implementation:** [fisham33](https://github.com/fisham33)
