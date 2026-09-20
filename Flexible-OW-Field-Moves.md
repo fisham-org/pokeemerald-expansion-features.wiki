@@ -10,13 +10,13 @@ Credits:
 ## Installation
 Either pull this branch directly:
 ```
-  git pull https://github.com/fisham-org/pokeemerald-expansion-features.git refs/heads/feature/modern-qol-field-moves
+  git pull https://github.com/fisham-org/pokeemerald-expansion-features.git refs/heads/feature/flexible-ow-field-moves
 ```
 
 Or add this repo as a remote, pull the branch, then (optionally) delete the remote:
 ```
   git remote add fisham-org https://github.com/fisham-org/pokeemerald-expansion-features
-  git pull fisham-org feature/modern-qol-field-moves
+  git pull fisham-org flexible-ow-field-moves
 ```
 
 ---
