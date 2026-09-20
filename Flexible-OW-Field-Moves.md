@@ -1,5 +1,7 @@
 This guide documents **Flexible OW Field Moves**, a field move system that lets players use field moves through key items, or from a party Pokemon that is *able to learn* the move, instead of requiring a party Pokemon that knows the HM move directly.
 
+This was renamed from Modern QoL Field Moves on 2026/09/20.
+
 Credits:
 - [psf](https://github.com/PokemonSanFran/pokeemerald/wiki/QoL-Field-Moves): initial qol-field-moves branch
 - [cawtds](https://github.com/rh-hideout/pokeemerald-expansion/pull/6660): field move refactor
@@ -7,7 +9,7 @@ Credits:
 
 Built against pokeemerald-expansion 1.17.1.
 
-Note: this was renamed from Modern QoL Field Moves on 2026/09/20.
+Note that this feature was primarily built & documented here via AI. It has been manually reviewed & tested but inevitably the documentation will smell like Claude.
 
 ---
 ## Installation
