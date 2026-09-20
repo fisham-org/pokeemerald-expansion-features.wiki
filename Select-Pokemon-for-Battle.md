@@ -4,6 +4,8 @@ Credits: [fisham33](https://github.com/fisham33)
 
 Built against pokeemerald-expansion 1.17.1.
 
+Note that this feature was primarily built & documented here via AI. It has been manually reviewed & tested but inevitably the documentation will smell like Claude.
+
 ---
 ## Installation
 Either pull this branch directly:
